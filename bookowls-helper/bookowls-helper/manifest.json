@@ -1,0 +1,66 @@
+{
+  "manifest_version": 3,
+  "name": "Book Owls BD Helper",
+  "version": "1.3.5",
+  "description": "Office helper for Book Owls BD: missing list, Shopify to Pathao entry, friendlier Shopify view.",
+  "permissions": [
+    "storage"
+  ],
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Book Owls Helper"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://admin.shopify.com/*"
+      ],
+      "js": [
+        "core/storage.js",
+        "core/core.js",
+        "core/rules.js",
+        "core/combine.js",
+        "features/missing-notepad.js",
+        "features/status-badge.js",
+        "core/dom.js",
+        "features/shopify-order-reader.js",
+        "features/pathao-panel.js",
+        "features/shopify-tweaks.js",
+        "core/main.js"
+      ],
+      "css": [
+        "core/boh.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://merchant.pathao.com/*"
+      ],
+      "js": [
+        "core/storage.js",
+        "core/core.js",
+        "core/rules.js",
+        "features/missing-notepad.js",
+        "features/status-badge.js",
+        "features/pathao-autofill.js",
+        "core/main.js"
+      ],
+      "css": [
+        "core/boh.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "map/map-frame.html",
+        "map/map-frame.js"
+      ],
+      "matches": [
+        "https://admin.shopify.com/*"
+      ]
+    }
+  ]
+}

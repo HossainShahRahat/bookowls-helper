@@ -1,0 +1,23 @@
+body { width: 360px; margin: 0; font: 13px/1.4 system-ui, sans-serif; color: #222; }
+header { background: #7b3fe4; color: #fff; padding: 10px 14px; }
+h1 { font-size: 15px; margin: 0; }
+#count { opacity: .85; font-weight: 500; }
+textarea {
+  display: block; box-sizing: border-box; width: calc(100% - 20px); height: 340px; margin: 10px;
+  padding: 10px; resize: vertical; border: 1px solid #ddd; border-radius: 8px; outline: none;
+  font: 14px/1.5 ui-monospace, Consolas, monospace; background: #fffef6;
+}
+textarea:focus { border-color: #7b3fe4; }
+.foot { display: flex; gap: 8px; padding: 0 10px 10px; }
+button { font: 600 14px system-ui, sans-serif; padding: 9px 14px; border: 0; border-radius: 6px; cursor: pointer; background: #1f8a4c; color: #fff; }
+#copy { flex: 1; }
+button.light { background: #efe8fc; color: #5a2bb0; }
+button.red { background: #e2232a; width: 100%; }
+.actions { padding: 0 10px 10px; }
+.msg { color: #b7791f; font-size: 12px; margin-top: 5px; text-align: center; }
+.msg:empty { display: none; }
+.settings { border-top: 1px solid #eee; padding: 8px 14px 10px; }
+.settings summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.settings label { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
+.settings input { width: 16px; height: 16px; accent-color: #7b3fe4; }
+.hint { color: #888; font-size: 12px; margin: 6px 0 0; }

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>📝 Missing notepad <span id="count"></span></h1>
+  </header>
+  <textarea id="text" spellcheck="false" placeholder="Tick books on a Shopify order and press &quot;Add to missing&quot; — or type here."></textarea>
+  <div class="foot">
+    <button id="copy">Copy all</button>
+    <button id="clear" class="light">Clear</button>
+  </div>
+
+  <div class="actions">
+    <button id="pathao" class="red">🚚 Pathao entry</button>
+    <div id="pathaoMsg" class="msg"></div>
+  </div>
+
+  <details class="settings">
+    <summary>⚙ Show on page</summary>
+    <label><input type="checkbox" data-pref="pathaoButton"> 🚚 Pathao entry button</label>
+    <label><input type="checkbox" data-pref="missingButton"> 📝 Missing button</label>
+    <label><input type="checkbox" data-pref="mapPreview"> 🗺 Map preview under address</label>
+    <p class="hint">Hidden buttons only disappear from the page. Checkboxes, map icon, phone format and Pathao auto-fill keep working. Use the buttons here instead.</p>
+  </details>
+  <script src="../core/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
