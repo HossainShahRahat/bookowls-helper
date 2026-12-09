@@ -15,6 +15,16 @@ BOH.shopify = {
   // on the page too (for screen readers) and must never be read as data.
   UI_LABELS: /^(edit( shipping| billing)? address|copy( address| phone( number)?| email)?|view on map|view map|edit|change|manage|show (more|less)|more actions|review address issues?|no phone number|same as shipping address)$/i,
 
+  // A line made only of Shopify button names, also when they run together:
+  // "Edit shipping addressCopy addressView on map"
+  isUiLabel(line) {
+    if (this.UI_LABELS.test(line)) return true;
+    const rest = line
+      .replace(/edit( shipping| billing)? address|copy( address| phone( number)?| email)?|view on map|view map|review address issues?|more actions|show (more|less)/gi, '')
+      .trim();
+    return rest === '' && line.length > 0;
+  },
+
   // Text of the section under this heading, without the heading and Shopify's
   // button labels. useShadowText: also read hidden parts (only for Notes).
   sectionText(headingRegex, useShadowText) {
@@ -22,25 +32,41 @@ BOH.shopify = {
     if (!headings.length) return null; // section not found on page
 
     // Shopify can have more than one box with this heading (e.g. a copy inside
-    // the Customer card, or a hidden edit form). Use the visible one with the
-    // least extra text = the box that belongs to this heading.
+    // the Customer card, or a hidden edit form). Skip boxes that clearly hold
+    // other things too, then use the visible one with the MOST information,
+    // so a shortened copy never wins.
     const texts = [];
     for (const heading of headings) {
       const section = BOH.dom.closest(heading, el => /^s-(internal-)?section$/i.test(el.tagName));
       if (!section) continue;
-      let text = (section.innerText || '').trim();
+      // Read the box part by part, skipping Shopify's menus and buttons
+      // ("Edit shipping address / Copy address / View on map").
+      const MENU = /^(s-menu|s-internal-menu|s-button|s-internal-button|s-button-group|button|s-popover|s-internal-popover)$/i;
+      let text = [...section.children]
+        .filter(c => !MENU.test(c.tagName) && c.getAttribute('role') !== 'menu')
+        .map(c => (c.innerText || '').trim())
+        .filter(Boolean)
+        .join('\n');
+      if (!text) text = (section.innerText || '').trim();
       if (!text && useShadowText) text = BOH.dom.deepText(section);
       const clean = text
         .split('\n')
         .map(l => l.trim())
-        .filter(l => l && !headingRegex.test(l) && !this.UI_LABELS.test(l))
+        .filter(l => l && !headingRegex.test(l) && !this.isUiLabel(l))
         .join('\n');
       texts.push({ clean, visible: section.getClientRects().length > 0 });
     }
     if (!texts.length) return null;
-    const pool = texts.filter(x => x.visible && x.clean).length ? texts.filter(x => x.visible && x.clean)
-               : texts.filter(x => x.clean).length ? texts.filter(x => x.clean) : texts;
-    pool.sort((a, b) => a.clean.length - b.clean.length);
+    const OTHER = /^(contact information|billing address|customer|conversion summary|\d+ orders?)$|@/im;
+    const tiers = [
+      texts.filter(x => x.visible && x.clean && !OTHER.test(x.clean)),
+      texts.filter(x => x.clean && !OTHER.test(x.clean)),
+      texts.filter(x => x.visible && x.clean),
+      texts.filter(x => x.clean),
+      texts
+    ];
+    const pool = tiers.find(list => list.length);
+    pool.sort((a, b) => b.clean.length - a.clean.length); // most information first
     return pool[0].clean;
   },
 
@@ -65,17 +91,28 @@ BOH.shopify = {
     return BOH.rules.parseShippingAddress(raw);
   },
 
+  // Shopify's "Balance" line (also "Amount due" / "Outstanding"), as text like
+  // "Balance ৳330.00". '' when the order has no such line.
   readBalance() {
-    const labels = BOH.dom.findByText(/^Balance$/i);
-    for (const label of labels) {
+    const LABEL = /^(Balance|Amount due|Outstanding|Balance due)$/i;
+    for (const label of BOH.dom.findByText(LABEL)) {
+      const name = BOH.dom.ownText(label);
       let el = label;
       for (let i = 0; i < 5 && el; i++) {
-        const m = (el.innerText || '').match(/Balance\s*(?:৳|Tk\.?|BDT)?\s*([\d,]+(?:\.\d+)?)/i);
-        if (m) return m[0];
+        const re = new RegExp(name + '\\s*-?\\s*(?:৳|Tk\\.?|BDT)?\\s*([\\d,]+(?:\\.\\d+)?)', 'i');
+        const m = (el.innerText || '').match(re);
+        if (m) return 'Balance ' + m[0].slice(name.length).trim();
         el = BOH.dom.up(el);
       }
     }
     return '';
+  },
+
+  // The order Total from the payment box (books + delivery), e.g. "৳1,030.00".
+  readTotal() {
+    const pay = this.readPaymentSummary();
+    const line = pay && pay.lines.find(l => /^Total$/i.test(l.label) && l.amount);
+    return line ? line.amount : '';
   },
 
   // Order number, e.g. "32258". Shopify shows it as the page's big heading (h1)
@@ -147,14 +184,23 @@ BOH.shopify = {
 
   // Payment card: Subtotal / Shipping / Discount / Total / Paid / Balance
   readPaymentSummary() {
-    const balance = BOH.dom.findByText(/^Balance$/i)[0];
-    if (!balance) return null;
-    const card = BOH.dom.closest(balance, el => /Subtotal/i.test(el.innerText || '') && /Balance/i.test(el.innerText || ''), 10);
+    // Find the payment box from its "Balance" line, or from "Subtotal" if there is no Balance
+    const anchor = BOH.dom.findByText(/^Balance$/i)[0] || BOH.dom.findByText(/^Subtotal$/i)[0];
+    if (!anchor) return null;
+    // If the page has a "Paid" line, the box we read must include it too
+    const hasPaid = BOH.dom.findByText(/^Paid$/i).length > 0;
+    const card = BOH.dom.closest(anchor, el => {
+      const txt = el.innerText || '';
+      return /Subtotal/i.test(txt) && /\bTotal\b/.test(txt.replace(/Subtotal/gi, '')) && (!hasPaid || /\bPaid\b/.test(txt));
+    }, 12);
     if (!card) return null;
     const LABELS = /^(Subtotal|Shipping|Discount|Taxes?|Total|Paid|Balance|Refunded|Net payment)$/i;
     const out = { lines: [] };
     let current = null;
+    const SAME_LINE = /^(Subtotal|Shipping|Discount|Taxes?|Total|Paid|Balance|Refunded|Net payment)\s*(-?\s*(?:৳|Tk|BDT).*)$/i;
     for (const line of card.innerText.split('\n').map(l => l.trim()).filter(Boolean)) {
+      const same = line.match(SAME_LINE); // "Paid ৳1,030.00" on one line
+      if (same) { current = { label: same[1], detail: '', amount: same[2].trim() }; out.lines.push(current); continue; }
       if (LABELS.test(line)) { current = { label: line, detail: '', amount: '' }; out.lines.push(current); continue; }
       if (!current) continue;
       if (/^-?\s*(৳|Tk|BDT)/i.test(line)) { if (!current.amount) current.amount = line; }
@@ -172,7 +218,8 @@ BOH.shopify = {
     const shipping = this.readShipping();
     const noteInfo = this.readNote();
     const balanceText = this.readBalance();
-    const decision = BOH.rules.decide(noteInfo.note, balanceText);
+    const totalText = this.readTotal();
+    const decision = BOH.rules.decide(noteInfo.note, balanceText, totalText);
 
     const warnings = [];
     if (decision.warning) warnings.push(decision.warning);
@@ -190,6 +237,11 @@ BOH.shopify = {
       note: noteInfo.note,
       balanceText,
       balance: BOH.rules.parseMoney(balanceText),
+      totalText,
+      // This order's own price: Balance, or Total when there is no Balance line.
+      // Used by the combine list and the price calculator.
+      price: BOH.rules.parseMoney(balanceText) !== null ? BOH.rules.parseMoney(balanceText) : BOH.rules.parseMoney(totalText),
+      priceSource: decision.source || '',          // 'balance' | 'total'
       mode: decision.mode,                       // 'normal' | 'paid' | 'hold'
       dispatch: !!decision.dispatch,             // note says dispatch with previous/next
       orderId: (location.pathname.match(/orders\/(\d+)/) || [])[1] || '',

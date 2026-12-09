@@ -1,8 +1,9 @@
-// "🚚 Pathao entry" on Shopify order pages.
+// "🚚 Send to Pathao" on Shopify order pages.
 // - Reads the order automatically when you open it.
-// - "Dispatch with previous/next" orders start a combine list for that customer;
-//   every other order of the same customer you open is added automatically.
-// - Confirm the combined price, then "Send to Pathao" fills the open Pathao tab.
+// - Normal orders: the button sends straight to the open Pathao tab (no form).
+// - "Dispatch with previous/next" orders: a small form opens to add the other
+//   orders' prices (same-customer orders are added automatically), then
+//   "Confirm & send" sends it.
 (function () {
   let button, panel, order, group;
   let lastSignature = '';
@@ -14,22 +15,6 @@
     if (className) e.className = className;
     if (text !== undefined) e.textContent = text;
     return e;
-  }
-
-  function copyRow(label, value, highlight) {
-    const empty = value === '' || value === null || value === undefined;
-    const row = el('div', 'boh-row' + (highlight ? ' boh-row-hl' : ''));
-    const left = el('div');
-    left.append(el('div', 'boh-label', label), el('div', 'boh-value', empty ? '—' : String(value)));
-    const btn = el('button', 'boh-copy', 'Copy');
-    btn.disabled = empty;
-    btn.onclick = async () => {
-      await navigator.clipboard.writeText(String(value));
-      btn.textContent = '✓';
-      setTimeout(() => (btn.textContent = 'Copy'), 1000);
-    };
-    row.append(left, btn);
-    return row;
   }
 
   function groupSize() {
@@ -87,7 +72,7 @@
       });
     } else {
       box.appendChild(el('div', 'boh-calc-title', '🧮 Price'));
-      row(`This order ${order.orderName}`, order.description === 'PAID' ? 0 : order.balance, null, null, true);
+      row(`This order ${order.orderName}`, order.description === 'PAID' ? 0 : order.price, null, null, true);
     }
 
     const addBtn = el('button', 'boh-btn boh-btn-light', '＋ Add more price');
@@ -98,7 +83,7 @@
       updateTotal();
     };
 
-    const confirmBtn = el('button', 'boh-btn boh-btn-green', '✓ Confirm price');
+    const confirmBtn = el('button', 'boh-btn boh-btn-green boh-btn-big', '✓ Confirm & send to Pathao');
     confirmBtn.onclick = async () => {
       const total = Math.round(sum());
       if (!window.confirm(`Amount to collect will be ৳${total}. Confirm?`)) return;
@@ -111,10 +96,7 @@
       if (group && groupSize() > 1) {
         order.orderName = BOH.combine.list(group).map(o => o.orderName).join('+');
       }
-      await BOH.store.set('pendingPathaoOrder', order);
-      render();
-      BOH.emit('order', order, group);
-      BOH.toast(`Price confirmed: ৳${total}`);
+      await sendToPathao();
     };
 
     box.append(rows, addBtn, totalEl, confirmBtn);
@@ -124,73 +106,62 @@
 
   // ---------- send ----------
   async function sendToPathao() {
-    order.autoFill = true;
+    order.autoFill = true;   // the open Pathao tab hears this and fills its form
     order.sentAt = Date.now();
     await BOH.store.set('pendingPathaoOrder', order);
     if (group) {
       await BOH.combine.clear(group.key); // this parcel is done
       group = null;
     }
-    BOH.toast('Sent ✓ — go to your Pathao tab (Create Order page)');
-    render();
+    if (panel) panel.remove();
     updateButton();
     BOH.emit('order', order, group);
+    const sent = `✓ Sent ${order.orderName} · ${order.name} · ৳${order.amount} — go to your Pathao tab`;
+    if (order.warnings.length) BOH.toast(`${sent}\n⚠️ ${order.warnings.join(' ')}`, 'warn', 7000);
+    else BOH.toast(sent);
+    button.textContent = '✓ Sent to Pathao';
+    setTimeout(updateButton, 2500);
+  }
+
+  // Button: send straight away, or open the price form for dispatch orders.
+  async function sendOrOpen() {
+    await load();
+    if (mustConfirm()) render();
+    else await sendToPathao();
   }
 
   // ---------- panel ----------
+  // The form: only for orders whose price must be entered
+  // ("dispatch with previous/next", or no price on the Shopify page at all).
   function render() {
     if (panel) panel.remove();
+    if (!order || !mustConfirm()) return;
     panel = el('div', 'boh-panel');
 
-    const head = el('div', 'boh-panel-head', `🚚 Pathao entry ${order.orderName}`);
+    const head = el('div', 'boh-panel-head', `🔗 Add price · ${order.orderName}`);
     const close = el('button', 'boh-close', '×');
     close.onclick = () => panel.remove();
     head.appendChild(close);
     panel.appendChild(head);
 
     order.warnings.forEach(w => panel.appendChild(el('div', 'boh-warn', '⚠️ ' + w)));
-
-    if (group && !order.confirmed) {
+    if (group) {
       const n = groupSize();
       panel.appendChild(el('div', n > 1 ? 'boh-ok' : 'boh-warn', n > 1
-        ? `🔗 ${n} orders of this customer combined: ৳${Math.round(BOH.combine.total(group))}`
-        : '🔗 Waiting for this customer\'s other order — open it in Shopify and its Balance will be added here automatically.'));
+        ? `🔗 ${n} orders of this customer added automatically`
+        : '🔗 Open this customer\'s other order in Shopify — its price is added here automatically. Or add it below.'));
     }
-    if (order.confirmed && order.combinedFrom) {
-      panel.appendChild(el('div', 'boh-ok', `✓ Confirmed: ${order.combinedFrom.join(' + ')} = ৳${order.amount}`));
-    }
-    if (order.sentAt) panel.appendChild(el('div', 'boh-ok', '✓ Sent to Pathao'));
 
-    panel.append(
-      copyRow('Recipient name', order.name),
-      copyRow('Phone', order.phone),
-      copyRow('Address', order.address),
-      copyRow('Amount to collect', order.amount, true),
-      copyRow('Item Description & Price', order.description, order.description === 'PAID')
-    );
-
-    const locked = mustConfirm();
-    if (locked) panel.appendChild(priceCalculator());
-
-    const footer = el('div', 'boh-footer');
-    const send = el('button', 'boh-btn boh-btn-red boh-btn-big', '🚀 Send to Pathao');
-    send.disabled = locked;
-    send.onclick = sendToPathao;
-    footer.appendChild(send);
-    if (locked) footer.appendChild(el('div', 'boh-hint', 'Confirm the price first'));
-    panel.appendChild(footer);
-
-    panel.appendChild(el('div', 'boh-info',
-      `Note: ${order.note || '(empty)'}\nShopify ${order.balanceText || 'Balance: not found'}`));
-
+    panel.appendChild(el('div', 'boh-info', `${order.name} · ${order.phone}\nNote: ${order.note || '(empty)'}`));
+    panel.appendChild(priceCalculator());
     document.body.appendChild(panel);
   }
 
   function updateButton() {
     const n = groupSize();
-    button.textContent = n > 1 ? `🚚 Pathao entry · 🔗 ${n} orders ৳${Math.round(BOH.combine.total(group))}`
-      : n === 1 ? '🚚 Pathao entry · 🔗 waiting for other order'
-      : '🚚 Pathao entry';
+    button.textContent = n > 1 ? `🚚 Send to Pathao · 🔗 ${n} orders ৳${Math.round(BOH.combine.total(group))}`
+      : n === 1 ? '🚚 Send to Pathao · 🔗 add other order price'
+      : '🚚 Send to Pathao';
     button.classList.toggle('boh-fab-combine', n > 0);
   }
 
@@ -210,7 +181,7 @@
   }
 
   function signature(o) {
-    return [o.orderName, o.name, o.phone, o.address, o.balanceText, o.note].join('|');
+    return [o.orderName, o.name, o.phone, o.address, o.balanceText, o.totalText, o.note].join('|');
   }
 
   // Shopify swaps pages without reloading. Wait until the NEW order is on screen
@@ -222,7 +193,7 @@
       await new Promise(r => setTimeout(r, 700));
       if (token !== loadToken || !BOH.shopify.isOrderPage()) return;
       const o = BOH.shopify.readOrder();
-      const ready = o.name && o.address && o.balanceText; // real address on screen, not just buttons
+      const ready = o.name && o.address && (o.balanceText || o.totalText); // real address + a price on screen
       const stale = signature(o) === lastSignature && Date.now() - started < 5000;
       if (ready && !stale) break;
     }
@@ -247,14 +218,9 @@
     });
   }
 
-  async function openPanel() {
-    await load();
-    render();
-  }
-
   function start() {
-    button = el('button', 'boh-fab', '🚚 Pathao entry');
-    button.onclick = openPanel;
+    button = el('button', 'boh-fab', '🚚 Send to Pathao');
+    button.onclick = sendOrOpen;
     document.body.appendChild(button);
 
     let showButton = true;
@@ -265,7 +231,7 @@
 
     // Popup's "Pathao entry" button works even when the floating button is hidden
     chrome.runtime.onMessage.addListener(msg => {
-      if (msg && msg.cmd === 'pathao' && BOH.shopify.isOrderPage()) openPanel();
+      if (msg && msg.cmd === 'pathao' && BOH.shopify.isOrderPage()) sendOrOpen();
     });
 
     BOH.onUrlChange(() => {
@@ -274,7 +240,7 @@
       if (panel) panel.remove();
       order = null; // never compare the new page with the previous order
       group = null;
-      button.textContent = '🚚 Pathao entry';
+      button.textContent = '🚚 Send to Pathao';
       button.classList.remove('boh-fab-combine');
       BOH.emit('leave');
       if (show) autoLoad();
@@ -283,7 +249,7 @@
     startWatcher();
 
     // Other features can open this panel.
-    BOH.pathaoPanel = { open: openPanel, show: () => order && render() };
+    BOH.pathaoPanel = { open: sendOrOpen, show: () => order && render() };
   }
 
   BOH.register({ id: 'pathao-panel', name: 'Pathao entry panel', site: 'shopify', start });

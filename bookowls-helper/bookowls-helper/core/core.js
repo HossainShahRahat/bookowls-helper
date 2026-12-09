@@ -14,12 +14,12 @@ BOH.site = location.hostname.includes('shopify') ? 'shopify'
          : 'other';
 
 // Short message at the bottom of the screen. type: 'ok' | 'warn' | 'error'
-BOH.toast = function (message, type = 'ok') {
+BOH.toast = function (message, type = 'ok', ms = 2500) {
   const el = document.createElement('div');
   el.className = `boh-toast boh-toast-${type}`;
   el.textContent = message;
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), 2500);
+  setTimeout(() => el.remove(), ms);
 };
 
 // ---------- extension updated while this tab was open ----------

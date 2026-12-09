@@ -7,6 +7,8 @@
   // Which Pathao field gets which order value.
   // `selector` = exact box on Pathao's form (from the real page, Dec 2026).
   // `match` = backup: find by the label text above the box, if Pathao changes.
+  // Order matters: the address goes in first (Pathao then picks the area and
+  // redraws Delivery Details); Amount to Collect goes in LAST.
   const FIELDS = [
     { key: 'name',        label: 'Recipient name',    selector: 'input[name="recipient_name"]',
       match: /recipient.?s?\s*name/i },
@@ -14,13 +16,14 @@
       match: /recipient.?s?\s*phone/i, avoid: /secondary/i },
     { key: 'address',     label: 'Address',           selector: 'textarea[placeholder*="full address" i]',
       match: /recipient.?s?\s*address/i },
-    { key: 'amount',      label: 'Amount to collect', selector: 'input[type="number"][placeholder*="amount" i]',
-      match: /amount\s*to\s*collect/i },
     { key: 'description', label: 'Item description',  selector: 'textarea[placeholder*="items" i]',
       match: /item\s*description/i },
-    { key: 'orderName',   label: 'Merchant order ID', selector: 'input[placeholder*="Type ID" i]',
-      match: /merchant\s*order\s*id/i }
+    { key: 'amount',      label: 'Amount to collect', selector: 'input[type="number"][placeholder*="amount" i]',
+      match: /amount\s*to\s*collect/i }
   ];
+
+  const GUARD_MS = 10000;   // keep values in place this long after filling
+  const GUARD_STEP = 500;
 
   let running = false;
 
@@ -65,42 +68,83 @@
   function setValue(el, value) {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-    el.focus();
     setter.call(el, String(value));
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     el.dispatchEvent(new Event('blur', { bubbles: true }));
   }
 
-  function fill(order) {
-    const used = new Set();
-    const results = [];
+  // The box for field f right now (Pathao may have replaced it since last time)
+  function findTarget(f) {
+    const visible = candidates();
+    return [...document.querySelectorAll(f.selector)].find(el => visible.includes(el)) ||
+      visible.find(el => {
+        const text = labelOf(el);
+        return f.match.test(text) && !(f.avoid && f.avoid.test(text));
+      }) || null;
+  }
 
-    for (const f of FIELDS) {
-      const value = order[f.key];
-      if (value === '' || value === null || value === undefined) {
-        results.push({ f, value, status: 'empty' });
-        continue;
+  function hasValue(v) {
+    return !(v === '' || v === null || v === undefined);
+  }
+
+  // Put one value in. Returns 'filled' | 'missing' | 'empty'.
+  function fillOne(f, value) {
+    if (!hasValue(value)) return 'empty';
+    const target = findTarget(f);
+    if (!target) return 'missing';
+    if (target.value !== String(value)) setValue(target, value);
+    target.classList.add('boh-filled');
+    // Pathao box with a length limit → it may have cut the text
+    if (target.maxLength > 0 && String(value).length > target.maxLength) return 'cut';
+    return 'filled';
+  }
+
+  function fill(order) {
+    return FIELDS.map(f => ({ f, value: order[f.key], status: fillOne(f, order[f.key]), refills: 0 }));
+  }
+
+  /**
+   * For a few seconds after filling, keep checking. Pathao redraws parts of the
+   * form (e.g. after it picks the delivery area from the address), which can
+   * wipe a value or replace a box. Put the value back, or fill a box that was
+   * locked at first. A box the user typed in is left alone.
+   */
+  function guard(order, results, onChange) {
+    const touched = new Set();
+    const onUserInput = e => {
+      if (!e.isTrusted) return; // our own filling is not "user typing"
+      for (const r of results) if (findTarget(r.f) === e.target) touched.add(r.f.key);
+    };
+    document.addEventListener('input', onUserInput, true);
+
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (!BOH.alive()) { clearInterval(timer); return BOH.shutdown(); }
+      let changed = false;
+      for (const r of results) {
+        if (!hasValue(r.value) || touched.has(r.f.key)) continue;
+        const target = findTarget(r.f);
+        if (!target) {
+          if (r.status !== 'missing') { r.status = 'missing'; changed = true; }
+          continue;
+        }
+        if (target === document.activeElement) continue; // user is in this box
+        if (target.value !== String(r.value) || r.status !== 'filled') {
+          if (r.status === 'filled') r.refills++;
+          setValue(target, r.value);
+          target.classList.add('boh-filled');
+          r.status = 'filled';
+          changed = true;
+        }
       }
-      const visible = candidates();
-      let target = [...document.querySelectorAll(f.selector)].find(el => visible.includes(el) && !used.has(el));
-      if (!target) {
-        target = visible.find(el => {
-          if (used.has(el)) return false;
-          const text = labelOf(el);
-          return f.match.test(text) && !(f.avoid && f.avoid.test(text));
-        });
+      if (changed) onChange();
+      if (Date.now() - started > GUARD_MS) {
+        clearInterval(timer);
+        document.removeEventListener('input', onUserInput, true);
+        onChange();
       }
-      if (target) {
-        setValue(target, value);
-        used.add(target);
-        target.classList.add('boh-filled');
-        results.push({ f, value, status: 'filled' });
-      } else {
-        results.push({ f, value, status: 'missing' });
-      }
-    }
-    return results;
+    }, GUARD_STEP);
   }
 
   // Saves every Pathao field to a file — attach it to Claude to fix matching.
@@ -157,14 +201,19 @@
       const icon = r.status === 'filled' ? '✓' : r.status === 'missing' ? '✗' : '–';
       const label = document.createElement('div');
       label.className = 'boh-label';
-      label.textContent = `${icon} ${r.f.label}${r.status === 'missing' ? ' — not found, paste it' : ''}`;
+      const note = r.status === 'missing' ? ' — not found, paste it'
+        : r.status === 'cut' ? ' — too long for Pathao\'s box, check the end'
+        : r.refills ? ` — Pathao cleared it, filled again (${r.refills}×)`
+        : r.status === 'empty' && r.f.key === 'amount' ? ' — no amount sent: confirm the price in Shopify first'
+        : '';
+      label.textContent = `${icon} ${r.f.label}${note}`;
       const val = document.createElement('div');
       val.className = 'boh-value';
       val.textContent = r.status === 'empty' ? '—' : String(r.value);
       left.append(label, val);
       row.appendChild(left);
 
-      if (r.status === 'missing') {
+      if (r.status === 'missing' || r.status === 'cut') {
         const btn = document.createElement('button');
         btn.className = 'boh-copy';
         btn.textContent = 'Copy';
@@ -235,6 +284,7 @@
       await waitForForm();
       const results = fill(order);
       showResult(order, results);
+      guard(order, results, () => showResult(order, results));
       order.autoFill = false; // don't fill again on refresh
       await BOH.store.set('pendingPathaoOrder', order);
     } finally {

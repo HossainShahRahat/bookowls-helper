@@ -44,7 +44,7 @@ BOH.combine = {
       orderId: order.orderId,
       orderName: order.orderName || '(no number)',
       // A paid order adds 0. Keep a price staff edited by hand.
-      price: old && old.edited ? old.price : (order.description === 'PAID' ? 0 : order.balance),
+      price: old && old.edited ? old.price : (order.description === 'PAID' ? 0 : order.price),
       edited: old ? !!old.edited : false,
       note: order.note,
       addedAt: old ? old.addedAt : Date.now()

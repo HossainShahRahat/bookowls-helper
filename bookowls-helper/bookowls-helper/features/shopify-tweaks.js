@@ -173,7 +173,8 @@
     box.querySelectorAll('button[data-mode]').forEach(b =>
       b.setAttribute('style', b.getAttribute('data-mode') === mapMode ? TAB_ON : TAB_OFF));
     const q = box.querySelector('[data-q]');
-    if (q.textContent !== query) { q.textContent = query; q.title = 'Searched on map: ' + query; }
+    const label = 'Map search: ' + query; // shortened for Google only; Pathao gets the full address
+    if (q.textContent !== label) { q.textContent = label; q.title = label + '\n(only for the map — Pathao gets the full address)'; }
     const frame = box.querySelector('iframe');
     if (frame.getAttribute('src') !== src) frame.setAttribute('src', src); // new order or mode → new map
   }

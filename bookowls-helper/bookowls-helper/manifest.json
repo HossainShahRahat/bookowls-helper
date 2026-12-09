@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Book Owls BD Helper",
-  "version": "1.3.5",
+  "version": "1.5.3",
   "description": "Office helper for Book Owls BD: missing list, Shopify to Pathao entry, friendlier Shopify view.",
   "permissions": [
     "storage"

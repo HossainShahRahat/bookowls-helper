@@ -13,14 +13,14 @@ BOH.rules = {
   PAID: /\bpaid\b|পেইড/i,
 
   // Lines to throw away from the Shopify shipping address card
-  JUNK_LINES: /^(review address issues?|same as shipping address|view (on )?map|copy( address)?|edit( shipping| billing)?( address)?|no phone number|bangladesh)$/i,
+  JUNK_LINES: /^(review address issues?|same as shipping address|view (on )?map|copy( address)?|edit( shipping| billing)?( address)?|no phone number)$/i,
 
   /**
    * Decide the amount to collect from the order note.
    * Returns:
    *   { mode: 'normal' }                       → use the order amount
    *   { mode: 'paid', amount: 0, description: 'PAID' }
-   *   { mode: 'hold', amount: '', warning }    → leave amount empty, warn staff
+   *   { mode: 'hold', amount: '', warning }    → ONLY for "dispatch with previous/next": staff enters the price
    */
   analyzeNote(note) {
     const text = String(note || '').trim();
@@ -37,14 +37,10 @@ BOH.rules = {
       };
     }
 
-    // Partial / advance / unpaid → don't guess, warn.
-    if (this.NOT_FULLY_PAID.test(text) && /paid|advance|due/i.test(text)) {
-      return {
-        mode: 'hold',
-        amount: '',
-        description: '',
-        warning: 'Note mentions partial / advance / unpaid. Amount left empty — check the note and enter it manually.'
-      };
+    // "unpaid", "not paid", "advance paid 200", "partial", "due" are NOT paid:
+    // use the Shopify Balance as normal (no manual entry).
+    if (this.NOT_FULLY_PAID.test(text)) {
+      return { mode: 'normal' };
     }
 
     // Rule 2: paid → collect 0, description PAID.
@@ -63,20 +59,31 @@ BOH.rules = {
 
   /**
    * Final decision for the Pathao form.
-   * PAID is confirmed ONLY by the note. Shopify's own "Paid" status is ignored.
-   * Otherwise the amount to collect = Shopify "Balance".
-   * Returns { amount, description, warning }
+   *  - PAID only from the note ("paid" → 0). Shopify's own Paid status is ignored:
+   *    staff sometimes mark orders paid in Shopify by hand.
+   *  - "dispatch with previous/next" → staff enters the price.
+   *  - Otherwise: Shopify Balance. No Balance line (e.g. marked paid by hand) → Total.
+   * Returns { mode, dispatch, amount, description, warning, source }
    */
-  decide(note, balanceText) {
+  decide(note, balanceText, totalText) {
     const n = this.analyzeNote(note);
     if (n.mode !== 'normal') {
-      return { mode: n.mode, dispatch: !!n.dispatch, amount: n.amount, description: n.description || '', warning: n.warning || '' };
+      return { mode: n.mode, dispatch: !!n.dispatch, amount: n.amount, description: n.description || '', warning: n.warning || '', source: '' };
     }
     const balance = this.parseMoney(balanceText);
-    if (balance === null) {
-      return { mode: 'hold', amount: '', description: '', warning: 'Could not read the Balance. Enter the amount manually.' };
+    const total = this.parseMoney(totalText);
+
+    if (balance !== null) {
+      const warning = balance === 0 && total > 0
+        ? `Shopify Balance is ৳0 but the note doesn't say paid — check this order (Total ৳${total}).`
+        : '';
+      return { mode: 'normal', amount: balance, description: '', warning, source: 'balance' };
     }
-    return { mode: 'normal', amount: balance, description: '', warning: '' };
+    if (total !== null) {
+      return { mode: 'normal', amount: total, description: '', warning: '', source: 'total' };
+    }
+    // Shopify shows no price at all (very rare)
+    return { mode: 'hold', amount: '', description: '', warning: 'Could not read the price from Shopify. Enter the amount manually.', source: '' };
   },
 
   /**
@@ -151,6 +158,18 @@ BOH.rules = {
     }
 
     const name = rest.shift() || '';
-    return { name, phone, address: rest.join(', '), addressLines: rest };
+    // The address exactly as the customer wrote it, plus the country:
+    //   "Nowrotan Colony, …, New Bailey Road ,Dhaka" + "Dhaka" + "Bangladesh"
+    //   → "Nowrotan Colony, …, New Bailey Road ,Dhaka, Bangladesh"
+    // A line already in the address (Shopify's separate city line) is not repeated.
+    // An email line (if Shopify shows one) is left out.
+    const addressLines = [];
+    const parts = () => addressLines.join(',').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    for (const l of rest) {
+      if (/^\S+@\S+\.\S+$/.test(l)) continue;
+      if (parts().includes(l.trim().toLowerCase())) continue; // e.g. "Dhaka" already there
+      addressLines.push(l);
+    }
+    return { name, phone, address: addressLines.join(', '), addressLines };
   }
 };
